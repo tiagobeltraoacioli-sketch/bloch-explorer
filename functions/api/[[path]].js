@@ -6,13 +6,18 @@
 // the Workers runtime and is therefore testable without one. Everything this
 // file does is translate: URL in, runtime bindings in, JSON out.
 //
-// GET only. There is no write surface here on purpose — see EDGE_ABSENT in
-// `edge/surface.js` for why `sendrawtransaction` is not served from behind a
-// cache.
+// GET only for the public. There is no chain write surface here on purpose —
+// see EDGE_ABSENT in `edge/surface.js` for why `sendrawtransaction` is not
+// served from behind a cache.
+//
+// The one POST is not public API: /api/v1/telemetry/ingest takes the signed
+// reports of the fleet's own telemetry agents (edge/telemetry.js). It answers
+// nothing to a caller without a host key and never touches the chain.
 
 import { handleApi } from '../../edge/api.js';
 import { buildOpts, runtimeFor } from '../../edge/core.js';
 import { handleObservability, handlePeerHistory, handlePeerDistribution } from '../../edge/observability.js';
+import { handleTelemetryIngest, TELEMETRY_LIMITS } from '../../edge/telemetry.js';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -79,10 +84,43 @@ export async function onRequestGet(context) {
   return new Response(JSON.stringify(out.body, null, 2), { status: out.status, headers });
 }
 
+const INGEST_PATH = '/api/v1/telemetry/ingest';
+
+/** Signed reports from the fleet's telemetry agents. Server to server: no CORS. */
+async function onTelemetryIngest({ request, env }) {
+  const reply = out => new Response(JSON.stringify(out.body), {
+    status: out.status,
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+  });
+  // The length is checked before a byte of the body is read.
+  const declared = request.headers.get('content-length');
+  if (declared === null || !/^\d{1,9}$/.test(declared)) {
+    return reply({ status: 411, body: { ok: false, error: { reason: 'length_required' } } });
+  }
+  if (Number(declared) > TELEMETRY_LIMITS.maxBodyBytes) {
+    return reply({ status: 413, body: { ok: false, error: { reason: 'report_too_large' } } });
+  }
+  let out;
+  try {
+    out = await handleTelemetryIngest({
+      key: request.headers.get('x-bloch-telemetry-key') ?? undefined,
+      timestamp: request.headers.get('x-bloch-telemetry-timestamp') ?? undefined,
+      signature: request.headers.get('x-bloch-telemetry-signature') ?? undefined,
+      body: await request.text(),
+    }, env);
+  } catch {
+    out = { status: 500, body: { ok: false, error: { reason: 'edge_fault' } } };
+  }
+  return reply(out);
+}
+
 /** Anything but GET. Stated, rather than falling through to a 405 with no reason. */
 export async function onRequest(context) {
   if (context.request.method === 'GET') return onRequestGet(context);
   if (context.request.method === 'OPTIONS') return onRequestOptions();
+  if (context.request.method === 'POST' && new URL(context.request.url).pathname === INGEST_PATH) {
+    return onTelemetryIngest(context);
+  }
   return new Response(
     JSON.stringify({
       error: {

@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Bloch Telemetry host agent. Installed by install.sh; see README.md.
+#
+# The agent needs three things: loopback HTTP to the node metrics ports, read
+# access to /proc and the root filesystem's statistics, and outbound HTTPS.
+# Everything else is switched off below. It runs as a throwaway user that owns
+# nothing, cannot write anywhere, and is capped far below what a validator
+# would notice.
+[Unit]
+Description=Bloch Telemetry host agent
+Documentation=https://github.com/tiagobeltraoacioli-sketch/bloch-explorer/tree/main/deploy/telemetry
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/bloch-telemetry/agent.env
+LoadCredential=ingest-key:/etc/bloch-telemetry/ingest.key
+ExecStart=/usr/bin/python3 -I /usr/local/lib/bloch-telemetry/bloch-telemetry-agent.py
+Restart=always
+RestartSec=15
+
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+MemoryMax=96M
+MemorySwapMax=0
+CPUQuota=10%
+TasksMax=16
+Nice=10
+IOSchedulingClass=idle
+OOMScoreAdjust=900
+
+[Install]
+WantedBy=multi-user.target
