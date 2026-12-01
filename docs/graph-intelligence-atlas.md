@@ -15,8 +15,8 @@ remains at `/chain`. Existing block, transaction, validator and Graphus routes r
 - `/research?period=6h|24h|7d`: a Space-compatible envelope over the same bounded telemetry
   producer used by Bloch Space. Its public series itself calls this explorer, so
   the atlas calls `handlePeerHistory` directly to avoid circular Worker requests.
-  Two fixed aggregate Prometheus queries have six-second timeouts; the response
-  is cached for up to 60 seconds. No arbitrary URL, PromQL or query is accepted.
+  It reads one bounded series from the explorer's own telemetry store; the response
+  is cached for up to 60 seconds. No arbitrary URL or query is accepted.
   The response explicitly names the shared producer and both public source URLs.
 - `https://bloch-graphus.xyz/`: linked research reference, explicitly a synthetic
   product preview. Its synthetic wallet records and scores are **not** integrated.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useState } from "react";
 import { useLiveRead } from "../lib/liveRead";
-import { appendPeerHistory, freshPeerReading, observabilitySummary, peerDistribution, peerDistributionCsv, peerDistributionInsights, peerHistoryCsv, peerRangeHistory, peerRangeQuality, peerSampleFresh, type PeerHistorySample, type PeerRangePeriod, type PeerRangePoint } from "../lib/observabilityCloud";
+import { appendPeerHistory, freshPeerReading, observabilitySummary, peerDistribution, peerDistributionCsv, peerDistributionInsights, peerHistoryCsv, peerRangeHistory, peerRangeQuality, peerSampleFresh, type PeerHistorySample, type PeerRangePeriod, type PeerRangePoint } from "../lib/fleetTelemetry";
 import { ApiReading, NetworkData, Observer, RpcMethod } from "../lib/observatory";
 import { fmtInt } from "../lib/format";
 import { ReadToolbar, RawData } from "../components/telemetry";
@@ -118,7 +118,7 @@ function NetworkConnections() {
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
   return <section className="card" aria-labelledby="network-connections-heading">
-    <div className="section-heading"><div><span className="eyebrow">PROMETHEUS / GENESIS-4 NODES</span><h2 id="network-connections-heading">Network connections</h2><p>Fresh samples from monitored chain nodes, separate from the explorer’s RPC observer pool.</p></div><Link to="/observability">Inspect telemetry ↗</Link></div>
+    <div className="section-heading"><div><span className="eyebrow">BLOCH TELEMETRY / GENESIS-4 NODES</span><h2 id="network-connections-heading">Network connections</h2><p>Fresh samples from monitored chain nodes, separate from the explorer’s RPC observer pool.</p></div><Link to="/observability">Inspect telemetry ↗</Link></div>
     <div className="edge-counter-grid" aria-live="polite">
       <div className="card"><span className="eyebrow">REPORTED CONNECTIONS</span><strong>{measured(reading?.connections)}</strong><small>{reading ? `${measured(reading.reportingNodes)} nodes · oldest sample ${new Date(reading.sampledAt).toLocaleTimeString()}` : "Awaiting samples no older than 90 seconds"}</small></div>
       <div className="card"><span className="eyebrow">P2P / DEVNET TRANSPORT</span><strong>{reading?.p2pConnections == null || reading.devnetConnections == null ? "—" : `${measured(reading.p2pConnections)} / ${measured(reading.devnetConnections)}`}</strong><small>Shown when both gauges cover every reporting node</small></div>
@@ -146,7 +146,7 @@ function NetworkConnections() {
     </div>}
     <div className="peer-history-tools"><span>{chartMode === "session" ? "Current tab only" : "UTC timestamps in CSV · empty cells mean no sample"}</span><button className="btn btn-sm" type="button" onClick={downloadCsv} disabled={!trend.length}>Download CSV</button></div>
     {chartMode !== "session" && rangeLive.error && range && <p className="data-warning" role="status">History refresh failed. Showing the last successful reading.</p>}
-    {valid.length < 2 ? <div className="telemetry-empty">{chartMode !== "session" ? rangeLive.error ?? "Waiting for historical samples from Prometheus." : "The session chart starts after two fresh readings with the same reporter count."}</div> : <>
+    {valid.length < 2 ? <div className="telemetry-empty">{chartMode !== "session" ? rangeLive.error ?? "Waiting for historical samples." : "The session chart starts after two fresh readings with the same reporter count."}</div> : <>
       <div className="peer-history-chart" role="img" aria-label={`Reported connections ranged from ${low} to ${high} across ${valid.length} measured points. Gaps or changes in reporting-node count interrupt the line.`}>
         <svg viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M20 140H580" className="peer-history-baseline" />{segments.map((segment, index) => segment.length > 1
           ? <polyline key={index} points={segment.map(point => `${x(point)},${y(point.connections)}`).join(" ")} />
@@ -155,8 +155,8 @@ function NetworkConnections() {
       <div className="peer-history-axis"><span>{new Date(first.at).toLocaleTimeString()}</span><span>{fmtInt(low)}–{fmtInt(high)} connections</span><span>{new Date(last?.at ?? first.at).toLocaleTimeString()}</span></div>
       <details className="raw-reading"><summary>View exact samples</summary><div className="table-wrap"><table className="tbl"><thead><tr><th>Sampled at</th><th>Connections</th><th>Reporting nodes</th></tr></thead><tbody>{[...trend].reverse().map(point => <tr key={point.at}><td>{new Date(point.at).toLocaleString()}</td><td>{measured(point.connections)}</td><td>{measured(point.reportingNodes)}</td></tr>)}</tbody></table></div></details>
     </>}
-    <p className="lookup-hint">Historical views use fixed Prometheus samples: 5 minutes over 6 hours, 15 minutes over 24 hours, or 1 hour over 7 days. Missing readings and changed reporter coverage break the line. The session view starts when this tab opens and restarts after a 75-second gap or coverage change. All charts scale vertically to their observed range. CSV exports every selected bucket and leaves missing readings blank.</p>
-    <p className="lookup-hint">A peer may connect to several monitored nodes, so these are connection reports, not unique network peers. “Devnet” is a transport name, not the chain stage. Prometheus coverage and RPC observer health measure different node sets.</p>
+    <p className="lookup-hint">Historical views use fixed samples: 5 minutes over 6 hours, 15 minutes over 24 hours, or 1 hour over 7 days. Missing readings and changed reporter coverage break the line. The session view starts when this tab opens and restarts after a 75-second gap or coverage change. All charts scale vertically to their observed range. CSV exports every selected bucket and leaves missing readings blank.</p>
+    <p className="lookup-hint">A peer may connect to several monitored nodes, so these are connection reports, not unique network peers. “Devnet” is a transport name, not the chain stage. Telemetry coverage and RPC observer health measure different node sets.</p>
   </section>;
 }
 

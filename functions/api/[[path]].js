@@ -16,8 +16,9 @@
 
 import { handleApi } from '../../edge/api.js';
 import { buildOpts, runtimeFor } from '../../edge/core.js';
-import { handleObservability, handlePeerHistory, handlePeerDistribution } from '../../edge/observability.js';
-import { handleTelemetryIngest, TELEMETRY_LIMITS } from '../../edge/telemetry.js';
+import {
+  handleObservability, handlePeerHistory, handlePeerDistribution, handleTelemetryIngest, TELEMETRY_LIMITS,
+} from '../../edge/telemetry.js';
 
 const CORS = {
   'access-control-allow-origin': '*',

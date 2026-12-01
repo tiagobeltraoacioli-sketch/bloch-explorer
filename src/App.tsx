@@ -144,7 +144,7 @@ const ROUTES: NavRoute[] = [
   { pattern: "/supply", nav: "Supply", group: "Economy", hint: "cap, issuance, concentration", render: () => <SupplyPage /> },
   { pattern: "/mempool", nav: "Mempool", group: "Economy", hint: "pending transactions, bytes and admission", render: () => <MempoolPage /> },
   { pattern: "/network", nav: "Network", group: "Network", hint: "RPC nodes, build identities and API", render: () => <NetworkPage /> },
-  { pattern: "/observability", desktop: false, nav: "Observability", group: "Network", hint: "Grafana, Prometheus, hosts and Kubernetes", render: () => <ObservabilityPage /> },
+  { pattern: "/observability", desktop: false, nav: "Observability", group: "Network", hint: "Fleet telemetry: nodes, connections and hosts", render: () => <ObservabilityPage /> },
   { pattern: "/graphus/constellation", desktop: false, nav: "Graphus", group: "Lookup", hint: "Bloch transaction and eUTXO constellation", render: () => <GraphusConstellationPage /> },
   { pattern: "/fees", desktop: false, nav: "Fees", group: "Economy", hint: "the fee market and the mempool", render: () => <FeesPage /> },
   // `/hash/<64 hex>` is the canonical name of an eUTXO-set entry, and every

@@ -40,7 +40,7 @@ import { fmtBloch, fmtCompactBloch, fmtInt, fmtNum, fmtBytes, fmtTime } from "..
 import { Link } from "../lib/router";
 import { ValidatorGlobe } from "../components/ValidatorGlobe";
 import { PeerGlobe } from "../components/PeerGlobe";
-import { freshPeerReading, observabilitySummary, type ObservabilitySummary } from "../lib/observabilityCloud";
+import { freshPeerReading, observabilitySummary, type ObservabilitySummary } from "../lib/fleetTelemetry";
 import { Loading, Copyable } from "../components/ui";
 import { gradeStall, CONSENSUS } from "../lib/finality";
 import { PARAMS } from "../lib/g4params";
@@ -123,7 +123,7 @@ export function G4Dashboard() {
   const now = useNow();
 
   // Promotion is data-gated. The Observability tab appears on the front page
-  // only after Grafana has returned at least one real telemetry family; an
+  // only after the telemetry store has returned at least one real family; an
   // installed UI must never make an empty collector look operational.
   useEffect(() => {
     let stopped = false;
@@ -291,7 +291,7 @@ export function G4Dashboard() {
         <div className="validator-constellation-copy">
           <span className="eyebrow">LIVE NETWORK TELEMETRY</span>
           <h2 id="peer-constellation-title">The network, connection by connection.</h2>
-          <p>The globe follows peer connections reported by active Genesis-4 nodes monitored in Prometheus. Only samples no older than 90 seconds are displayed; the reading refreshes every 30 seconds while this page is visible.</p>
+          <p>The globe follows peer connections reported by the monitored Genesis-4 nodes. Only samples no older than 90 seconds are displayed; the reading refreshes every 30 seconds while this page is visible.</p>
           <div className="validator-constellation-stats peer-constellation-stats" aria-live="polite" aria-atomic="true">
             <div><strong>{peerReading ? fmtInt(peerReading.connections) : "—"}</strong><span>reported connections</span></div>
             <div><strong>{peerReading ? fmtInt(peerReading.reportingNodes) : "—"}</strong><span>reporting nodes</span></div>

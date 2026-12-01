@@ -2,7 +2,7 @@
 // Bloch Space's BLCH series is sourced from this explorer's peer-history API.
 // Reuse its producer directly: explorer -> Space -> explorer would re-enter the
 // same Cloudflare Worker. Keep the Space-compatible envelope and name the origin.
-import { handlePeerHistory } from '../edge/observability.js';
+import { handlePeerHistory } from '../edge/telemetry.js';
 const headers = { 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff' };
 export async function onRequest({ request, env }) {
   const reply = (status, data) => new Response(JSON.stringify(data), { status, headers });

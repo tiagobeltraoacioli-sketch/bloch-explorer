@@ -73,25 +73,31 @@ test('research route rejects arbitrary upstreams, duplicate windows and non-GET 
 });
 
 test('research uses the same bounded telemetry producer as Space without a circular public fetch', async t => {
-  const env = { GRAFANA_PROM_URL: 'https://prometheus.example/api/prom', GRAFANA_PROM_USER: 'test', GRAFANA_PROM_TOKEN: 'test-secret' };
-  const calls = [];
-  t.mock.method(globalThis, 'fetch', async input => {
-    const url = new URL(input); calls.push(url);
-    const start = Number(url.searchParams.get('start'));
-    return Response.json({ status: 'success', data: { resultType: 'matrix', result: [{ values: [[start, url.searchParams.get('query').startsWith('sum(') ? '5000' : '44']] }] } });
-  });
+  // Seed the explorer's own store with one quarter-hour reading, then serve it.
+  const { memoryD1 } = await import('./d1-memory.mjs');
+  const db = memoryD1();
+  const env = { TELEMETRY_DB: db, TELEMETRY_HOSTS: 'g4-a', TELEMETRY_INGEST_MASTER: 'research-test-master-0123456789abcdef' };
+  const end = Math.floor(Date.now() / 900_000) * 900;
+  const start = end - 96 * 900;
+  db.sqlite.prepare('INSERT INTO telemetry_peer_points (res, at, connections, reporting_nodes, written_at) VALUES (900, ?, 5000, 44, 0)').run(start);
+  const fetched = [];
+  t.mock.method(globalThis, 'fetch', async input => { fetched.push(String(input)); throw new Error('research must not fetch'); });
   const response = await onRequest({ request: new Request('https://test/research?period=24h'), env });
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.delivery, 'shared_source_direct');
   assert.equal(body.independent_verification, false);
   assert.equal(body.points.length, 97);
-  assert.equal(body.points[0].connections, 5000);
-  assert.equal(body.points[1].connections, null);
-  assert.equal(body.points[0].reporting_nodes, 44);
-  assert.equal(calls.length, 2);
-  assert.ok(calls.every(url => url.origin === 'https://prometheus.example' && url.pathname.endsWith('/query_range')));
-  assert.ok(!JSON.stringify(body).includes('test-secret'));
+  // The history window is anchored to the clock; allow it to have just rolled over.
+  const first = body.points.findIndex(point => point.connections !== null);
+  assert.ok(first === 0 || first === 1, String(first));
+  assert.equal(body.points[first].connections, 5000);
+  assert.equal(body.points[first].reporting_nodes, 44);
+  assert.equal(body.points[first + 1].connections, null);
+  assert.equal(body.valid_points, 1);
+  assert.deepEqual(fetched, []);
+  assert.ok(!JSON.stringify(body).includes('research-test-master'));
+  assert.ok(!JSON.stringify(body).includes('g4-a'));
   assert.ok(parseSpaceSeries(body, '24h'));
   assert.equal((await onRequest({ request: new Request('https://test/research'), env: {} })).status, 503);
 });

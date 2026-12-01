@@ -48,10 +48,6 @@ pages_build_output_dir = "dist"
 # which tree is actually deployed.
 
 [vars]
-GRAFANA_PROM_URL = "https://prometheus-prod-40-prod-sa-east-1.grafana.net/api/prom"
-GRAFANA_PROM_USER = "3605138"
-# GRAFANA_PROM_TOKEN is a Cloudflare Pages secret. Never add it to this file.
-
 # ─────────────────────────────────────────────────────────────────────────────
 # THE TWO POOLS. They are not interchangeable; see edge/pool.js.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -150,7 +146,8 @@ L2_SETTLED_ONLY = "1"
 # A small agent on each monitored host (deploy/telemetry/) posts a signed
 # report every 20 s to POST /api/v1/telemetry/ingest. The reports are kept in
 # the D1 database bound below and the public observability routes are computed
-# from them.
+# from them. No third-party monitoring service is read or written anywhere in
+# this project.
 #
 # TELEMETRY_HOSTS is the allowlist: the opaque labels of the hosts that may
 # report, and therefore the number of hosts a complete reading has. A label is

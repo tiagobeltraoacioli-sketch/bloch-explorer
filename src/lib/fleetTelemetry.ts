@@ -7,6 +7,8 @@ export interface ObservabilityPromotion {
 
 export interface ObservabilitySummary extends ObservabilityPromotion {
   sampledAt: number | null;
+  hostsReporting: number | null;
+  hostsExpected: number | null;
   targetsHealthy: number | null;
   targetsTotal: number | null;
   blochNodes: number | null;
@@ -26,11 +28,6 @@ export interface ObservabilitySummary extends ObservabilityPromotion {
   hostMemoryUsedBytes: number | null;
   hostMemoryTotalBytes: number | null;
   rootDiskMinFreePercent: number | null;
-  kubernetesNodes: number | null;
-  podsRunning: number | null;
-  podsUnhealthy: number | null;
-  deploymentsAvailable: number | null;
-  deploymentsDesired: number | null;
 }
 
 function finiteMetric(value: unknown): number | null {
@@ -40,6 +37,9 @@ function finiteMetric(value: unknown): number | null {
 function countMetric(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
 }
+
+/** How many telemetry layers a complete reading has: collection, protocol, hosts. */
+export const TELEMETRY_LAYERS = 3;
 
 /** A small, validated read model for the homepage's infrastructure data desk. */
 export function observabilitySummary(value: unknown): ObservabilitySummary | null {
@@ -54,8 +54,10 @@ export function observabilitySummary(value: unknown): ObservabilitySummary | nul
   return {
     ...promotion,
     sampledAt: finiteMetric(data.sampled_at),
-    targetsHealthy: metric("prometheus", "targets_healthy"),
-    targetsTotal: metric("prometheus", "targets_total"),
+    hostsReporting: countMetric(metric("collection", "hosts_reporting")),
+    hostsExpected: countMetric(metric("collection", "hosts_expected")),
+    targetsHealthy: metric("collection", "targets_healthy"),
+    targetsTotal: metric("collection", "targets_total"),
     blochNodes: metric("bloch", "nodes"),
     peerConnections: countMetric(metric("bloch", "peers")),
     peerReportingNodes: countMetric(metric("bloch", "peer_reporting_nodes")),
@@ -73,11 +75,6 @@ export function observabilitySummary(value: unknown): ObservabilitySummary | nul
     hostMemoryUsedBytes: metric("host", "memory_used_bytes"),
     hostMemoryTotalBytes: metric("host", "memory_total_bytes"),
     rootDiskMinFreePercent: metric("host", "root_disk_min_free_percent"),
-    kubernetesNodes: metric("kubernetes", "nodes"),
-    podsRunning: metric("kubernetes", "pods_running"),
-    podsUnhealthy: metric("kubernetes", "pods_unhealthy"),
-    deploymentsAvailable: metric("kubernetes", "deployments_available"),
-    deploymentsDesired: metric("kubernetes", "deployments_desired"),
   };
 }
 
@@ -86,7 +83,7 @@ export function peerSampleFresh(sampledAt: number | null, now: number): boolean 
     sampledAt > 0 && sampledAt <= now + 5_000 && now - sampledAt <= 90_000;
 }
 
-/** A browser-visible peer reading expires with its oldest underlying scrape. */
+/** A browser-visible peer reading expires with its oldest underlying node heartbeat. */
 export function freshPeerReading(summary: ObservabilitySummary | null, now: number) {
   const sampledAt = summary?.peerSampledAt ?? null;
   if (!summary || summary.peerConnections === null || summary.peerReportingNodes === null ||
@@ -178,7 +175,7 @@ export function peerHistoryCsv(points: PeerRangePoint[]): string {
 export interface PeerDistributionBin { connectionsPerNode: number; reportingNodes: number }
 export interface PeerDistribution { bins: PeerDistributionBin[]; reportingNodes: number; sampledAt: number }
 
-/** Validated aggregate histogram; no Prometheus labels reach the browser. */
+/** Validated aggregate histogram; no node identity reaches the browser. */
 export function peerDistribution(value: unknown): PeerDistribution | null {
   if (!value || typeof value !== "object") return null;
   const data = (value as { data?: unknown }).data;
@@ -247,6 +244,6 @@ export function observabilityPromotion(value: unknown): ObservabilityPromotion |
   if (state !== "live" && state !== "partial") return null;
   const coverage = (data as { coverage?: unknown }).coverage;
   if (!coverage || typeof coverage !== "object" || Array.isArray(coverage)) return null;
-  const layers = Object.values(coverage).filter((item) => item === true).length;
+  const layers = Math.min(TELEMETRY_LAYERS, Object.values(coverage).filter((item) => item === true).length);
   return layers > 0 ? { layers, state } : null;
 }

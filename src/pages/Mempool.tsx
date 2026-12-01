@@ -82,7 +82,7 @@ export function MempoolPage() {
       <p className="lookup-hint">A new observer, a reorg or a gap over one minute starts a new series. A falling count can reflect inclusion, expiration or eviction.</p>
     </section>
     <section className="card pool-fleet" aria-labelledby="pool-fleet-heading">
-      <div className="section-heading"><div><span className="eyebrow">GRAFANA CLOUD / MULTIPLE OBSERVERS</span><h2 id="pool-fleet-heading">Mempool variation across nodes</h2><p>The latest Prometheus samples from Bloch nodes with an active head.</p></div><Link to="/observability">Inspect telemetry ↗</Link></div>
+      <div className="section-heading"><div><span className="eyebrow">BLOCH TELEMETRY / MULTIPLE OBSERVERS</span><h2 id="pool-fleet-heading">Mempool variation across nodes</h2><p>The latest reports from Bloch nodes with an active head.</p></div><Link to="/observability">Inspect telemetry ↗</Link></div>
       <div className="pool-fleet-grid">
         <div><span>Nodes sampled</span><strong>{measured(fleetPool?.mempool_sampled_nodes)}</strong></div>
         <div><span>Smallest local pool</span><strong>{measured(fleetMin)}</strong><small>transactions</small></div>
