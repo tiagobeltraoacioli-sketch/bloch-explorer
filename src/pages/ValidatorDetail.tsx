@@ -28,6 +28,7 @@ import { Link } from "../lib/router";
 import { Loading } from "../components/ui";
 import { StateBadge, StakeBar, CorroborationLine } from "../components/validatorBits";
 import { ValidatorActivity } from "../components/ValidatorActivity";
+import { fetchDelegations, delegationStatus, DelegationBook } from "../lib/delegations";
 
 /** Two epochs. Enough for the record to mean something, small enough to cache. */
 const WINDOW_SLOTS = 64;
@@ -48,9 +49,14 @@ export function ValidatorDetailPage({ index }: { index: number }) {
   const [win, setWin] = useState<SlotWindow | null>(null);
   const [windowErr, setWindowErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // The delegation book, read beside the set and never in its way.
+  const [book, setBook] = useState<DelegationBook | null | "failed">(null);
 
   useEffect(() => {
     let stop = false;
+    fetchDelegations()
+      .then((b) => !stop && setBook(b))
+      .catch(() => !stop && setBook("failed"));
     (async () => {
       try {
         // The WHOLE set, not just this index — and the reason is arithmetic
@@ -116,8 +122,13 @@ export function ValidatorDetailPage({ index }: { index: number }) {
   const { v } = d;
   const own = BigInt(v.own_stake_sat);
   const eff = v.effective_stake_sat === null ? null : BigInt(v.effective_stake_sat);
-  const lost = leakedSat(v);
-  const lostFrac = leakedFraction(v);
+  // Own bond vs delegated stake: consensus weighs own + ACTIVATED delegated
+  // stake, and the caps and the leak act on that sum (lib/delegations.ts).
+  const bk = book && book !== "failed" ? book : null;
+  const mineDel = bk?.byValidator.get(index) ?? null;
+  const del = mineDel?.activeSat ?? 0n;
+  const lost = leakedSat(v, del);
+  const lostFrac = leakedFraction(v, del);
   const total = d.rosterWeight;
   const share = eff === null || total === 0n ? null : Number((eff * 1_000_000n) / total) / 1_000_000;
   const bonded = BigInt(d.counts.total_active_stake_sat);
@@ -145,9 +156,22 @@ export function ValidatorDetailPage({ index }: { index: number }) {
 
       <div className="g4-grid card">
         <div className="g4-stat">
-          <span className="g4-k">Bonded</span>
+          <span className="g4-k">Own stake</span>
           <span className="g4-v">{fmtBloch(own, 0)}</span>
-          <span className="g4-dim">own stake</span>
+          <span className="g4-dim">the validator's own bond</span>
+        </div>
+        <div className="g4-stat">
+          <span className="g4-k">Delegated</span>
+          <span className="g4-v">{bk ? fmtBloch(del, 0) : book === "failed" ? "—" : "…"}</span>
+          <span className="g4-dim">
+            {bk
+              ? mineDel && mineDel.positions.length > 0
+                ? `activated, ${fmtInt(mineDel.positions.length)} position${mineDel.positions.length === 1 ? "" : "s"}`
+                : "no live delegation"
+              : book === "failed"
+                ? "the delegation book was not read this round"
+                : "reading the delegation book"}
+          </span>
         </div>
         <div className="g4-stat">
           <span className="g4-k">Consensus weight</span>
@@ -207,15 +231,73 @@ export function ValidatorDetailPage({ index }: { index: number }) {
         </ol>
       </section>
 
+      <section className="card table-wrap">
+        <h2 className="snap-h2">Delegated to this validator</h2>
+        {book === null && <p className="lookup-hint">Reading the delegation book…</p>}
+        {book === "failed" && <p className="lookup-hint">The delegation book could not be read this round.</p>}
+        {bk && (!mineDel || mineDel.positions.length === 0) && (
+          <p className="lookup-hint">
+            No live delegation to validator {index} at epoch {fmtInt(bk.epoch)}
+            {mineDel && mineDel.withdrawn > 0 ? ` (${fmtInt(mineDel.withdrawn)} withdrawn position${mineDel.withdrawn === 1 ? "" : "s"} in its history)` : ""}.
+            All of its stake is the operator's own.
+          </p>
+        )}
+        {bk && mineDel && mineDel.positions.length > 0 && (
+          <>
+            <p>
+              Of the {fmtBloch(own + del, 0)} BLCH this validator stakes,{" "}
+              <strong>{fmtBloch(own, 0)} BLCH</strong> is its own bond and{" "}
+              <strong>{fmtBloch(del, 0)} BLCH</strong> is activated delegated stake
+              {own + del > 0n ? ` (${fmtNum(Number((del * 10_000n) / (own + del)) / 100, 2)}% delegated)` : ""}.
+              {mineDel.activatingSat + mineDel.leavingSat > 0n &&
+                ` A further ${fmtBloch(mineDel.activatingSat + mineDel.leavingSat, 0)} BLCH of principal is delegated but not active (warming up or leaving).`}
+              {eff === null && " The validator is not in the roster, so none of this carries consensus weight; its delegators can undelegate."}
+            </p>
+            <table className="tbl vtable">
+              <thead>
+                <tr>
+                  <th className="num">Position</th>
+                  <th>Owner</th>
+                  <th className="num">Principal</th>
+                  <th className="num">Active</th>
+                  <th>Status</th>
+                  <th className="num">Since epoch</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mineDel.positions.map((p) => {
+                  const status = delegationStatus(p);
+                  return (
+                    <tr key={p.position}>
+                      <td className="num">{fmtInt(p.position)}</td>
+                      <td><code title={p.owner_pubkey_hash}>{p.owner_pubkey_hash.slice(0, 12)}…</code></td>
+                      <td className="num">{fmtBloch(BigInt(p.principal_sat), 0)}</td>
+                      <td className="num">{fmtBloch(BigInt(p.activated_sat), 0)}</td>
+                      <td>{status === "leaving" && p.deactivate_epoch !== null ? `leaving (undelegated at epoch ${fmtInt(p.deactivate_epoch)})` : status}</td>
+                      <td className="num">{fmtInt(p.requested_epoch)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="lookup-hint">
+              Owner is the delegator's public-key hash, as the node reports it. Read from{" "}
+              <code>getfundeddelegation</code> at epoch {fmtInt(bk.epoch)}.
+            </p>
+          </>
+        )}
+      </section>
+
       <section className="card">
-        <h2 className="snap-h2">Bond against weight</h2>
-        <StakeBar own={own} effective={eff} max={own} />
+        <h2 className="snap-h2">Stake against weight</h2>
+        <StakeBar own={own + del} effective={eff} max={own + del} />
         <p className="lookup-hint">
-          The full bar is this validator's bond of {fmtBloch(own, 0)} BLCH. The filled part is what
-          the consensus roster carries; the rest was taken by the inactivity leak during epochs the
-          chain did not finalise, and does not return — the recovery path is compiled in but held
-          behind an inert flag day, because re-scoring past epochs would make replaying nodes
-          compute a state root the existing blocks do not carry.
+          The full bar is this validator's own bond of {fmtBloch(own, 0)} BLCH
+          {del > 0n ? ` plus ${fmtBloch(del, 0)} BLCH of activated delegated stake` : ""}. The filled
+          part is what the consensus roster carries; the rest was taken by the inactivity leak during
+          epochs the chain did not finalise, and does not return — the recovery path is compiled in
+          but held behind an inert flag day, because re-scoring past epochs would make replaying
+          nodes compute a state root the existing blocks do not carry.
         </p>
       </section>
 

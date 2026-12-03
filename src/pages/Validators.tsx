@@ -44,6 +44,7 @@ import {
 import { g4rpc, G4Error } from "../lib/g4";
 import { recentWindow, proposalRecord, silentInWindow, ProposalRecord, SlotWindow } from "../lib/participation";
 import { ProposerBars } from "../components/kit";
+import { fetchDelegations, delegatedActive, DelegationBook } from "../lib/delegations";
 import "../dashboard.css";
 
 /** Two epochs of slots — enough for the record to mean something, cheap to cache. */
@@ -61,6 +62,9 @@ export function ValidatorsPage() {
   const [err, setErr] = useState<string | null>(null);
   const [win, setWin] = useState<SlotWindow | null>(null);
   const [sd, setSd] = useState<StakeTotals | null | "absent">(null);
+  // The delegation book: secondary like the window, so it never holds up or
+  // blanks the table. Until it arrives the "Delegated" column says so.
+  const [book, setBook] = useState<DelegationBook | null | "failed">(null);
 
   useEffect(() => {
     let stop = false;
@@ -75,6 +79,9 @@ export function ValidatorsPage() {
     g4rpc<StakeTotals>("getstakedistribution")
       .then((t) => !stop && setSd(t))
       .catch((e) => !stop && setSd(e instanceof G4Error && e.code === -32601 ? "absent" : null));
+    fetchDelegations()
+      .then((b) => !stop && setBook(b))
+      .catch(() => !stop && setBook("failed"));
     return () => {
       stop = true;
     };
@@ -104,10 +111,28 @@ export function ValidatorsPage() {
   const gini = giniBps(shares);
   const states = tallyByState(set.validators);
 
+  // Own bond vs delegated stake. `own_stake_sat` is the operator's bond only;
+  // consensus weighs own + ACTIVATED delegated stake, and the caps and the leak
+  // act on that sum (lib/delegations.ts). Until the book is read, delegated
+  // counts as zero and the column says it is still being read.
+  const bk = book && book !== "failed" ? book : null;
+  const del = (index: number) => delegatedActive(bk, index);
   const ownTotal = live.reduce((a, v) => a + BigInt(v.own_stake_sat), 0n);
-  const leakTotal = live.reduce((a, v) => a + (leakedSat(v) ?? 0n), 0n);
-  const leakPct = ownTotal === 0n ? 0 : Number((leakTotal * 10_000n) / ownTotal) / 100;
-  const maxOwn = live.reduce((m, v) => (BigInt(v.own_stake_sat) > m ? BigInt(v.own_stake_sat) : m), 0n);
+  const delegatedInRoster = live
+    .filter((v) => v.effective_stake_sat !== null)
+    .reduce((a, v) => a + del(v.index), 0n);
+  const stakedTotal = ownTotal + delegatedInRoster;
+  const leakTotal = live.reduce((a, v) => a + (leakedSat(v, del(v.index)) ?? 0n), 0n);
+  const leakPct = stakedTotal === 0n ? 0 : Number((leakTotal * 10_000n) / stakedTotal) / 100;
+  const maxOwn = live.reduce((m, v) => {
+    const staked = BigInt(v.own_stake_sat) + del(v.index);
+    return staked > m ? staked : m;
+  }, 0n);
+  const withDelegation = bk ? [...bk.byValidator.values()].filter((d) => d.positions.length > 0) : [];
+  const exitedWithDelegation = withDelegation.filter((d) => {
+    const v = live.find((x) => x.index === d.index);
+    return !!v && v.effective_stake_sat === null && d.activeSat > 0n;
+  });
 
   // The genesis bond every validator started with, and what the set would hold
   // if none of it had ever been leaked.
@@ -119,7 +144,7 @@ export function ValidatorsPage() {
   // median leak fraction is the fleet's shared history, and an outlier above
   // it has missed epochs the others did not.
   const fracs = live
-    .map((v) => ({ v, f: leakedFraction(v) }))
+    .map((v) => ({ v, f: leakedFraction(v, del(v.index)) }))
     .filter((x): x is { v: G4Validator; f: number } => x.f !== null);
   const sortedF = [...fracs].map((x) => x.f).sort((a, b) => a - b);
   const medianF = sortedF.length ? sortedF[Math.floor(sortedF.length / 2)] : 0;
@@ -167,7 +192,18 @@ export function ValidatorsPage() {
         <div className="g4-stat">
           <span className="g4-k">Bonded</span>
           <span className="g4-v">{fmtBloch(ownTotal, 0)}</span>
-          <span className="g4-dim">own stake in the registry</span>
+          <span className="g4-dim">validators' own stake in the registry</span>
+        </div>
+        <div className="g4-stat">
+          <span className="g4-k">Delegated</span>
+          <span className="g4-v">{bk ? fmtBloch(bk.activeSat, 0) : book === "failed" ? "—" : "…"}</span>
+          <span className="g4-dim">
+            {bk
+              ? `${fmtInt(bk.live)} position${bk.live === 1 ? "" : "s"} on ${fmtInt(withDelegation.length)} validator${withDelegation.length === 1 ? "" : "s"}`
+              : book === "failed"
+                ? "the delegation book was not read this round"
+                : "reading the delegation book"}
+          </span>
         </div>
         <div className="g4-stat">
           <span className="g4-k">Consensus weight</span>
@@ -198,10 +234,16 @@ export function ValidatorsPage() {
         </p>
         <p>
           Bonds have since grown on proposal rewards, to{" "}
-          <strong>{fmtBloch(ownTotal, 0)} BLCH</strong>. But the roster carries only{" "}
-          <strong>{fmtBloch(total, 0)} BLCH</strong> of it. The difference —{" "}
-          <strong>{fmtBloch(leakTotal, 0)} BLCH, {fmtNum(leakPct, 1)}% of the whole</strong> — is
-          weight the inactivity leak took during past epochs of non-finality.
+          <strong>{fmtBloch(ownTotal, 0)} BLCH</strong>
+          {delegatedInRoster > 0n && (
+            <>
+              , and delegators have added <strong>{fmtBloch(delegatedInRoster, 0)} BLCH</strong> of
+              activated delegated stake to validators in the roster
+            </>
+          )}
+          . But the roster carries only <strong>{fmtBloch(total, 0)} BLCH</strong> of it. The
+          difference — <strong>{fmtBloch(leakTotal, 0)} BLCH, {fmtNum(leakPct, 1)}% of the whole</strong>{" "}
+          — is weight the inactivity leak took during past epochs of non-finality.
         </p>
         <p className="notebox-inline">
           <strong>Two totals that look interchangeable and are not.</strong> The figure{" "}
@@ -466,6 +508,85 @@ export function ValidatorsPage() {
         </section>
       )}
 
+      {/* ── Own stake and delegated stake ─────────────────────────────── */}
+      <section className="card table-wrap">
+        <h2 className="snap-h2">Own stake and delegated stake</h2>
+        <p>
+          A validator's record carries only its operator's bond (<code>own_stake_sat</code>).
+          Delegators add stake to a validator through funded delegation, and consensus counts the{" "}
+          <em>activated</em> part of it together with the bond: the roster weighs own plus activated
+          delegated stake, and the stake caps and the inactivity leak then act on that sum. The
+          weight below is what is left of it.
+        </p>
+        {book === null && <p className="lookup-hint">Reading the delegation book…</p>}
+        {book === "failed" && (
+          <p className="lookup-hint">
+            The delegation book could not be read this round, so the table below shows each
+            validator's own stake only.
+          </p>
+        )}
+        {bk && withDelegation.length === 0 && (
+          <p className="lookup-hint">No validator carries a live delegation at epoch {fmtInt(bk.epoch)}.</p>
+        )}
+        {bk && withDelegation.length > 0 && (
+          <table className="tbl vtable">
+            <thead>
+              <tr>
+                <th className="num">#</th>
+                <th>State</th>
+                <th className="num">Own (validator)</th>
+                <th className="num">Delegated, active</th>
+                <th className="num">Delegated, not active</th>
+                <th className="num">Positions</th>
+                <th className="num">Weight</th>
+              </tr>
+            </thead>
+            <tbody>
+              {withDelegation.map((d) => {
+                const v = live.find((x) => x.index === d.index);
+                const notActive = d.activatingSat + d.leavingSat;
+                return (
+                  <tr key={d.index}>
+                    <td className="num"><ValidatorLink index={d.index} /></td>
+                    <td>{v ? <StateBadge state={v.state} slashed={v.slashed} /> : <span className="faint">not read</span>}</td>
+                    <td className="num">{v ? fmtBloch(BigInt(v.own_stake_sat), 0) : "—"}</td>
+                    <td className="num">{fmtBloch(d.activeSat, 0)}</td>
+                    <td className="num">{notActive > 0n ? fmtBloch(notActive, 0) : <span className="faint">—</span>}</td>
+                    <td className="num">{fmtInt(d.positions.length)}</td>
+                    <td className="num">
+                      {!v ? "—" : v.effective_stake_sat === null
+                        ? <span className="faint">not in the roster</span>
+                        : fmtBloch(BigInt(v.effective_stake_sat), 0)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        {exitedWithDelegation.length > 0 && (
+          <p className="notebox-inline">
+            <strong>Delegated to a validator that is no longer in the roster.</strong>{" "}
+            {exitedWithDelegation.map((d, i) => (
+              <span key={d.index}>
+                {i > 0 && ", "}
+                <ValidatorLink index={d.index} /> ({fmtBloch(d.activeSat, 0)} BLCH)
+              </span>
+            ))}
+            {" "}— this stake is activated in the delegation book but carries no consensus weight
+            while the validator is out of the roster. Its delegators can undelegate it.
+          </p>
+        )}
+        {bk && (
+          <p className="lookup-hint">
+            Read from <code>getfundeddelegation</code>, positions 0 to {fmtInt(Math.max(0, bk.readTo - 1))},
+            at epoch {fmtInt(bk.epoch)}: {fmtInt(bk.live)} live position{bk.live === 1 ? "" : "s"}
+            {bk.positions.length > bk.live ? `, ${fmtInt(bk.positions.length - bk.live)} already withdrawn` : ""}.
+            {bk.unread.length > 0 && ` ${fmtInt(bk.unread.length)} position(s) could not be read this round.`}
+          </p>
+        )}
+      </section>
+
       {/* ── The table ─────────────────────────────────────────────────── */}
       <section className="card table-wrap">
         <h2 className="snap-h2">Every validator</h2>
@@ -474,9 +595,10 @@ export function ValidatorsPage() {
             <tr>
               <th className="num">#</th>
               <th>State</th>
-              <th className="num">Bonded</th>
+              <th className="num">Own</th>
+              <th className="num">Delegated</th>
               <th className="num">Weight</th>
-              <th>Weight vs bond</th>
+              <th>Weight vs stake</th>
               <th className="num">Leaked</th>
               <th className="num">Share</th>
               <th className="num">Activated</th>
@@ -485,7 +607,15 @@ export function ValidatorsPage() {
           </thead>
           <tbody>
             {set.validators.map((r) => (
-              <ValidatorRowView key={r.index} row={r} total={total} maxOwn={maxOwn} rec={rec} maxProp={maxProp} />
+              <ValidatorRowView
+                key={r.index}
+                row={r}
+                total={total}
+                maxOwn={maxOwn}
+                rec={rec}
+                maxProp={maxProp}
+                delegated={book === null ? undefined : book === "failed" ? null : del(r.index)}
+              />
             ))}
           </tbody>
         </table>
@@ -517,12 +647,15 @@ function ValidatorRowView({
   maxOwn,
   rec,
   maxProp,
+  delegated,
 }: {
   row: ValidatorRow;
   total: bigint;
   maxOwn: bigint;
   rec: ProposalRecord | null;
   maxProp: number;
+  /** Activated delegated stake; undefined while the book is read, null if it failed. */
+  delegated: bigint | null | undefined;
 }) {
   if (isGap(row)) {
     return (
@@ -530,15 +663,16 @@ function ValidatorRowView({
         <td className="num">
           <ValidatorLink index={row.index} />
         </td>
-        <td colSpan={8} className="faint">
+        <td colSpan={9} className="faint">
           not read this round — {row.unavailable}
         </td>
       </tr>
     );
   }
   const own = BigInt(row.own_stake_sat);
+  const del = delegated ?? 0n;
   const eff = row.effective_stake_sat === null ? null : BigInt(row.effective_stake_sat);
-  const lost = leakedFraction(row);
+  const lost = leakedFraction(row, del);
   const share = eff === null || total === 0n ? null : Number((eff * 1_000_000n) / total) / 1_000_000;
   return (
     <tr>
@@ -550,10 +684,21 @@ function ValidatorRowView({
       </td>
       <td className="num">{fmtBloch(own, 0)}</td>
       <td className="num">
+        {delegated === undefined ? (
+          <span className="faint">…</span>
+        ) : delegated === null ? (
+          <span className="faint">—</span>
+        ) : del === 0n ? (
+          <span className="faint">0</span>
+        ) : (
+          fmtBloch(del, 0)
+        )}
+      </td>
+      <td className="num">
         {eff === null ? <span className="faint">not sampled</span> : fmtBloch(eff, 0)}
       </td>
       <td>
-        <StakeBar own={own} effective={eff} max={maxOwn} />
+        <StakeBar own={own + del} effective={eff} max={maxOwn} />
       </td>
       <td className="num">{lost === null ? "—" : `${fmtNum(lost * 100, 1)}%`}</td>
       <td className="num">{share === null ? "—" : `${fmtNum(share * 100, 2)}%`}</td>

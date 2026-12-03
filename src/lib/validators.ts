@@ -20,7 +20,7 @@
 // 64 + a head read does not fit. That is a platform fact, so it lives in one
 // place and both sides agree on it.
 
-import { G4Validator } from "./g4";
+import type { G4Validator } from "./g4";
 
 /** Matches `MAX_LIMIT` in functions/g4/validators.js. */
 const PAGE = 32;
@@ -292,21 +292,28 @@ export function tallyByState(rows: ValidatorRow[]): StateTally[] {
  * Returns null when the node reported no effective stake at all, which means
  * "not in the active roster this epoch" and is a different statement from
  * zero weight.
+ *
+ * DELEGATED STAKE. `own_stake_sat` is the operator's bond only. Consensus
+ * weighs `own + activated delegated` (transition.rs, `duty_roster_at`) and the
+ * caps and the leak act on that combined figure, so for a validator with
+ * delegation the comparison is against the combined stake: `delegatedSat` is
+ * its activated delegated stake (lib/delegations.ts). Against `own` alone, a
+ * validator whose delegation exceeds what it lost would read as "0% leaked".
  */
-export function leakedSat(v: G4Validator): bigint | null {
+export function leakedSat(v: G4Validator, delegatedSat: bigint = 0n): bigint | null {
   if (v.effective_stake_sat === null || v.effective_stake_sat === undefined) return null;
-  const own = BigInt(v.own_stake_sat);
+  const staked = BigInt(v.own_stake_sat) + delegatedSat;
   const eff = BigInt(v.effective_stake_sat);
-  return own > eff ? own - eff : 0n;
+  return staked > eff ? staked - eff : 0n;
 }
 
-/** Fraction of its own bond a validator has lost to the leak, 0..1. */
-export function leakedFraction(v: G4Validator): number | null {
-  const lost = leakedSat(v);
+/** Fraction of its own plus activated delegated stake a validator has lost, 0..1. */
+export function leakedFraction(v: G4Validator, delegatedSat: bigint = 0n): number | null {
+  const lost = leakedSat(v, delegatedSat);
   if (lost === null) return null;
-  const own = BigInt(v.own_stake_sat);
-  if (own === 0n) return null;
-  return Number((lost * 1_000_000n) / own) / 1_000_000;
+  const staked = BigInt(v.own_stake_sat) + delegatedSat;
+  if (staked === 0n) return null;
+  return Number((lost * 1_000_000n) / staked) / 1_000_000;
 }
 
 export interface Quantiles {
