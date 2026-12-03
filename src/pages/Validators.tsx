@@ -68,8 +68,18 @@ export function ValidatorsPage() {
 
   useEffect(() => {
     let stop = false;
+    // The delegation book is read AFTER the set, never beside it: both walk the
+    // same upstreams through one governor (edge/governor.js), and on a cold
+    // cache a parallel walk could spend the budget the set needs, and the set
+    // has no second chance while the book does (it waits out a 503).
     fetchValidatorSet()
-      .then((s) => !stop && setSet(s))
+      .then((s) => {
+        if (stop) return;
+        setSet(s);
+        fetchDelegations()
+          .then((b) => !stop && setBook(b))
+          .catch(() => !stop && setBook("failed"));
+      })
       .catch((e) => !stop && setErr(String(e?.message ?? e)));
     // The recent window and the node's own totals are secondary: they refine
     // the table and neither may hold it up or blank it on failure.
@@ -79,9 +89,6 @@ export function ValidatorsPage() {
     g4rpc<StakeTotals>("getstakedistribution")
       .then((t) => !stop && setSd(t))
       .catch((e) => !stop && setSd(e instanceof G4Error && e.code === -32601 ? "absent" : null));
-    fetchDelegations()
-      .then((b) => !stop && setBook(b))
-      .catch(() => !stop && setBook("failed"));
     return () => {
       stop = true;
     };

@@ -54,9 +54,6 @@ export function ValidatorDetailPage({ index }: { index: number }) {
 
   useEffect(() => {
     let stop = false;
-    fetchDelegations()
-      .then((b) => !stop && setBook(b))
-      .catch(() => !stop && setBook("failed"));
     (async () => {
       try {
         // The WHOLE set, not just this index — and the reason is arithmetic
@@ -96,6 +93,15 @@ export function ValidatorDetailPage({ index }: { index: number }) {
           if (!stop) setWin(w);
         } catch (e: any) {
           if (!stop) setWindowErr(String(e?.message ?? e));
+        }
+        // After the set and the window, not beside them: same upstreams, one
+        // governor (see the validators page). Failure shows as "not read".
+        if (stop) return;
+        try {
+          const b = await fetchDelegations();
+          if (!stop) setBook(b);
+        } catch {
+          if (!stop) setBook("failed");
         }
       } catch (e: any) {
         if (!stop) setErr(String(e?.message ?? e));
