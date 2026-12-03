@@ -1,0 +1,8 @@
+artifact_kind=canonical-container-candidate
+source_commit=e757a42b266eb692fcb07c2ade2398069451929b
+source_date_epoch=1795666442
+debian_snapshot=20260917T000000Z
+target=x86_64-unknown-linux-gnu
+binary_sha256=74b9d34312eb91780b5709b787e9dbdf90b8308ca85aca52eba95af2cff2bbf0
+signed=true
+deployment_authorized=true

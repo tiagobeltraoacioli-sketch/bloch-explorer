@@ -1,0 +1,2 @@
+bloch-pos-node 0.1.0-mainnet (e757a42b266eb692fcb07c2ade2398069451929b)+ws-release-anchor (Genesis-4, block version 0xb10c0005)
+source-digest sha3-256:757ac92b18e5841dfd8e744406e996c45a83ccf4709b67b2a000dd61a6b542f0 (409 files, 12244544 bytes) commit-source:asserted tree:asserted-clean
