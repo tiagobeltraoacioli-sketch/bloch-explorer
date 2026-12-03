@@ -23,18 +23,31 @@
 // positions does not end it early, and says how far it read. Today's book: 19
 // positions on 2026-12-03, none pruned.
 //
+// A NODE THAT IS NOT AT HEAD. The two upstreams are fleet nodes, and the
+// validator rollouts restart them: a node replaying from genesis answers RPC
+// confidently from an OLD state, in which recent positions do not exist yet
+// and read as `null`. On 2026-12-03 a walk that mixed answers this way, with
+// reads that failed under load, totalled 231M BLCH where the chain holds
+// 391M. So the head of BOTH upstreams is read first and only an upstream
+// within MAX_LAG_SLOTS of the freshest serves positions; every answer's own
+// `as_of_slot` is held to the same bound; a failed or stale read is retried
+// once on the other fresh upstream before it is reported unread.
+//
 // PAGE SIZE. A Pages Function may make 50 subrequests per invocation, and the
 // shared archival governor (edge/governor.js) allows a burst of 60 calls
-// refilled at 25 a second. A page is one `getchaininfo` for the cache key plus
-// PAGE position reads; at 24 two pages fit in one burst, and the client waits
-// out a 503 (Retry-After) instead of failing.
+// refilled at 25 a second. A page is two `getchaininfo` plus PAGE position
+// reads plus at most PAGE retries: 42 at 20. Two pages fit in one burst, and
+// the client waits out a 503 (Retry-After) instead of failing.
 // ---------------------------------------------------------------------------
 
 import { gate, gateResponse } from "../../edge/gate.js";
 import { DEFAULT_ARCHIVALS } from "../../edge/pool.js";
 
 /** Positions read per invocation: two pages fit in one governor burst. */
-export const PAGE = 24;
+export const PAGE = 20;
+
+/** How far behind the freshest upstream a node may be and still serve positions (4 minutes). */
+export const MAX_LAG_SLOTS = 8;
 
 /** Same freshness rule as /g4/validators: epoch in the key, 5 minutes inside it. */
 const CACHE_SECONDS = 300;
@@ -80,18 +93,6 @@ async function rpc(url, method, params) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function rpcAny(urls, method, params) {
-  let lastErr;
-  for (const u of urls) {
-    try {
-      return { value: await rpc(u, method, params), source: u };
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr || new Error("no archival answered");
 }
 
 /** Bounded-concurrency map; per-item failures are captured, never thrown. */
@@ -164,17 +165,29 @@ export async function onRequestGet(context) {
   const from = wanted - (wanted % PAGE);
 
   {
-    const refusal = gate(request, { clientCost: 1, upstreamCalls: 1, method: url.pathname });
+    const refusal = gate(request, { clientCost: 1, upstreamCalls: 2, method: url.pathname });
     if (refusal) return gateResponse(refusal, CORS);
   }
   const urls = upstreams(env);
-  let head;
-  try {
-    head = await rpcAny(urls, "getchaininfo", []);
-  } catch (e) {
-    return json(502, { error: `no archival answered getchaininfo: ${String((e && e.message) || e)}` });
+  // Both heads, then only the upstreams at (or within MAX_LAG_SLOTS of) the
+  // freshest one. See "A NODE THAT IS NOT AT HEAD" above.
+  const heads = (await Promise.all(urls.map(async (u) => {
+    try {
+      const v = await rpc(u, "getchaininfo", []);
+      return v && Number.isSafeInteger(v.slot) ? { url: u, value: v } : null;
+    } catch {
+      return null;
+    }
+  }))).filter(Boolean);
+  if (heads.length === 0) {
+    return json(502, { error: "no archival answered getchaininfo" });
   }
-  const epoch = head.value && head.value.epoch;
+  const top = heads.reduce((a, b) => (b.value.slot > a.value.slot ? b : a));
+  const fresh = heads.filter((h) => h.value.slot >= top.value.slot - MAX_LAG_SLOTS).map((h) => h.url);
+  const stale = heads.filter((h) => h.value.slot < top.value.slot - MAX_LAG_SLOTS).map((h) => h.url);
+  const head = { value: top.value, source: top.url };
+  const epoch = head.value.epoch;
+  const minSlot = top.value.slot - MAX_LAG_SLOTS;
 
   const keyUrl = new URL(url.origin + url.pathname);
   keyUrl.searchParams.set("from", String(from));
@@ -194,10 +207,26 @@ export async function onRequestGet(context) {
   }
 
   const wantedPositions = Array.from({ length: PAGE }, (_, i) => from + i);
-  // Alternate upstreams across the walk so neither carries the whole page.
-  const settled = await mapLimit(wantedPositions, CONCURRENCY, async (position, n) =>
-    cleanPosition(position, await rpc(urls[n % urls.length], "getfundeddelegation", [position])),
-  );
+  // One read from a fresh upstream (alternating, so neither carries the whole
+  // page), checked against the head; a failure or a stale answer is retried
+  // once on the other fresh upstream.
+  const readAt = async (u, position) => {
+    const v = await rpc(u, "getfundeddelegation", [position]);
+    if (v && !(Number.isSafeInteger(v.as_of_slot) && v.as_of_slot >= minSlot)) {
+      throw new Error(`stale answer (as of slot ${v.as_of_slot}, head ${top.value.slot})`);
+    }
+    return cleanPosition(position, v);
+  };
+  const settled = await mapLimit(wantedPositions, CONCURRENCY, async (position, n) => {
+    const first = fresh[n % fresh.length];
+    try {
+      return await readAt(first, position);
+    } catch (e) {
+      const other = fresh.find((u) => u !== first);
+      if (!other) throw e;
+      return await readAt(other, position);
+    }
+  });
 
   const positions = [];
   const unread = [];
@@ -216,6 +245,8 @@ export async function onRequestGet(context) {
     // The client decides where the book ends (two empty pages in a row).
     next: from + PAGE <= MAX_FROM ? from + PAGE : null,
     source: head.source,
+    // Upstreams left out because they were behind the head (a node replaying).
+    stale_upstreams: stale.length,
     generated_at: Math.floor(Date.now() / 1000),
   };
 

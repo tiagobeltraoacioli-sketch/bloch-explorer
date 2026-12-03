@@ -33,17 +33,28 @@ const BOOK = [
     .map(([v, amount], i) => position(i + 2, v, amount)),
 ];
 
-function upstream({ book = BOOK, epoch = 10052, failAt = null, malformedAt = null } = {}) {
+/**
+ * Two upstreams. `behind` puts one of them (by url) that many slots behind the
+ * head with a book cut at `knows` positions, as a node replaying from genesis
+ * answers. `failAt` / `staleAt` / `malformedAt` take { url?, position }:
+ * without a url every upstream misbehaves for that position.
+ */
+function upstream({ book = BOOK, epoch = 10052, failAt = null, malformedAt = null, staleAt = null, behind = null } = {}) {
   const calls = [];
+  const hits = (rule, url, p) => rule && rule.position === p && (!rule.url || rule.url === url);
   const f = async (url, init) => {
     const { method, params } = JSON.parse(init.body);
     calls.push({ url, method, params });
-    if (method === 'getchaininfo') return Response.json({ jsonrpc: '2.0', id: 1, result: { epoch, slot: epoch * 32 } });
+    const lag = behind && behind.url === url ? behind.slots : 0;
+    const slot = epoch * 32 + 5 - lag;
+    if (method === 'getchaininfo') return Response.json({ jsonrpc: '2.0', id: 1, result: { epoch: Math.floor(slot / 32), slot } });
     if (method === 'getfundeddelegation') {
       const p = params[0];
-      if (p === failAt) return new Response('bad gateway', { status: 502 });
-      let result = book[p] ?? null;
-      if (result && p === malformedAt) result = { ...result, principal_sat: 12 };
+      if (hits(failAt, url, p)) return new Response('bad gateway', { status: 502 });
+      const known = behind && behind.url === url ? p < behind.knows : true;
+      let result = known ? book[p] ?? null : null;
+      if (result) result = { ...result, as_of_slot: hits(staleAt, url, p) ? slot - 100 : slot };
+      if (result && hits(malformedAt, url, p)) result = { ...result, principal_sat: 12 };
       return Response.json({ jsonrpc: '2.0', id: 1, result });
     }
     return Response.json({ jsonrpc: '2.0', id: 1, error: { message: 'unknown method' } });
@@ -112,12 +123,34 @@ test('the cursor is aligned to the page and clamped', async () => {
 });
 
 test('an unreadable or malformed position is reported, and the page is not cached', async () => {
-  const { res, body } = await get(0, upstream({ failAt: 3, malformedAt: 5 }));
+  const { res, body } = await get(0, upstream({ failAt: { position: 3 }, malformedAt: { position: 5 } }));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.deepEqual(body.unread.map((u) => u.position).sort((a, b) => a - b), [3, 5]);
   assert.equal(body.positions.length, BOOK.length - 2);
   assert.equal(cache.store.size, 0);
+});
+
+test('a node behind the head (replaying) is left out; its partial book never reaches the page', async () => {
+  // arch-b is 2,000 slots behind and knows only the first 5 positions.
+  const f = upstream({ behind: { url: 'http://arch-b/', slots: 2000, knows: 5 } });
+  const { body } = await get(0, f);
+  assert.deepEqual(body.positions.map((p) => p.position), BOOK.map((p) => p.position));
+  assert.deepEqual(body.unread, []);
+  assert.equal(body.stale_upstreams, 1);
+  assert.equal(f.calls.filter((c) => c.method === 'getfundeddelegation' && c.url === 'http://arch-b/').length, 0);
+});
+
+test('a failed or stale read on one node is retried on the other', async () => {
+  const f = upstream({ failAt: { url: 'http://arch-a/', position: 2 }, staleAt: { url: 'http://arch-b/', position: 3 } });
+  const { body } = await get(0, f);
+  assert.deepEqual(body.unread, []);
+  assert.deepEqual(body.positions.map((p) => p.position), BOOK.map((p) => p.position));
+  const reads = (p) => f.calls.filter((c) => c.method === 'getfundeddelegation' && c.params[0] === p).map((c) => c.url);
+  assert.deepEqual(reads(2), ['http://arch-a/', 'http://arch-b/']);
+  assert.deepEqual(reads(3), ['http://arch-b/', 'http://arch-a/']);
+  // Within the 50-subrequest budget even if every read were retried.
+  assert.ok(2 + 2 * PAGE <= 50);
 });
 
 test('no upstream answering getchaininfo is a 502, not an empty book', async () => {
@@ -155,6 +188,7 @@ test('per-validator totals: active, not active, withdrawn history', () => {
   assert.equal(delegatedActive(book, 1), 0n);
   assert.equal(delegatedActive(null, 0), 0n);
   assert.equal(book.live, 19);
+  assert.equal(book.withdrawnSat, 20_010_000n * BLCH);
   // 391M activated in positions 2..18, plus 2M still activated in the leaving one and 1M in the warming one.
   assert.equal(book.activeSat, (391_000_000n + 2_000_000n + 1_000_000n) * BLCH);
 });

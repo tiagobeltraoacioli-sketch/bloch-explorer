@@ -168,7 +168,9 @@ export function ValidatorDetailPage({ index }: { index: number }) {
         </div>
         <div className="g4-stat">
           <span className="g4-k">Delegated</span>
-          <span className="g4-v">{bk ? fmtBloch(del, 0) : book === "failed" ? "—" : "…"}</span>
+          <span className={bk && bk.unread.length > 0 ? "g4-v bad-fg" : "g4-v"}>
+            {bk ? `${bk.unread.length > 0 ? "≥ " : ""}${fmtBloch(del, 0)}` : book === "failed" ? "—" : "…"}
+          </span>
           <span className="g4-dim">
             {bk
               ? mineDel && mineDel.positions.length > 0
@@ -241,6 +243,12 @@ export function ValidatorDetailPage({ index }: { index: number }) {
         <h2 className="snap-h2">Delegated to this validator</h2>
         {book === null && <p className="lookup-hint">Reading the delegation book…</p>}
         {book === "failed" && <p className="lookup-hint">The delegation book could not be read this round.</p>}
+        {bk && bk.unread.length > 0 && (
+          <div className="errbox">
+            {fmtInt(bk.unread.length)} delegation position{bk.unread.length === 1 ? "" : "s"} could not be read
+            this round, so the delegated figures on this page may be incomplete. Reload in a minute.
+          </div>
+        )}
         {bk && (!mineDel || mineDel.positions.length === 0) && (
           <p className="lookup-hint">
             No live delegation to validator {index} at epoch {fmtInt(bk.epoch)}

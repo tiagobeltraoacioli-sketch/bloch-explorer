@@ -71,9 +71,14 @@ export interface DelegationBook {
   activeSat: bigint;
   activatingSat: bigint;
   leavingSat: bigint;
+  /** Principal of positions already withdrawn (returned to their delegators). */
+  withdrawnSat: bigint;
   /** Positions not withdrawn. */
   live: number;
-  /** Positions the edge could not read this round. */
+  /**
+   * Positions the edge could not read, after re-reading their pages. When not
+   * empty every total above is a LOWER BOUND and must be shown as one.
+   */
   unread: number[];
   /** First position NOT read: the walk covered [0, readTo). */
   readTo: number;
@@ -89,13 +94,14 @@ export function bookFrom(
 ): DelegationBook {
   const sorted = [...positions].sort((a, b) => a.position - b.position);
   const byValidator = new Map<number, ValidatorDelegations>();
-  let activeSat = 0n, activatingSat = 0n, leavingSat = 0n, live = 0;
+  let activeSat = 0n, activatingSat = 0n, leavingSat = 0n, withdrawnSat = 0n, live = 0;
   for (const p of sorted) {
     const cur = byValidator.get(p.validator) ??
       { index: p.validator, activeSat: 0n, activatingSat: 0n, leavingSat: 0n, positions: [], withdrawn: 0 };
     const status = delegationStatus(p);
     if (status === "withdrawn") {
       cur.withdrawn += 1;
+      withdrawnSat += BigInt(p.principal_sat);
     } else {
       const principal = BigInt(p.principal_sat), activated = BigInt(p.activated_sat);
       const rest = principal > activated ? principal - activated : 0n;
@@ -108,7 +114,7 @@ export function bookFrom(
     }
     byValidator.set(p.validator, cur);
   }
-  return { ...meta, byValidator, positions: sorted, activeSat, activatingSat, leavingSat, live };
+  return { ...meta, byValidator, positions: sorted, activeSat, activatingSat, leavingSat, withdrawnSat, live };
 }
 
 /** Activated delegated stake behind one validator; 0 when it has none or the book is not read. */
@@ -129,8 +135,10 @@ interface PageBody {
 }
 
 const ENDPOINT = "/g4/delegations";
-/** 24 positions a page: 2,400 positions before this stops on its own. */
+/** 20 positions a page: 2,000 positions before this stops on its own. */
 const MAX_PAGES = 100;
+/** Extra reads of a page that came back with unread positions (it is not cached). */
+const UNREAD_RETRIES = 2;
 /** The book ends after this many consecutive pages with no position (pruned runs). */
 const EMPTY_PAGES_TO_END = 2;
 /** Waits for a busy edge (503/429 with Retry-After) per page, each at most 5 s. */
@@ -167,7 +175,13 @@ export async function fetchDelegations(): Promise<DelegationBook> {
   const unread: number[] = [];
   let from = 0, epoch = 0, source = "", generatedAt = 0, cached = true, readTo = 0, empty = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const { body, cached: hit } = await fetchPage(from);
+    let { body, cached: hit } = await fetchPage(from);
+    // A page with unread positions is served uncached: read it again before
+    // accepting a gap, since a gap makes every total a lower bound.
+    for (let again = 0; again < UNREAD_RETRIES && body.unread.length > 0; again++) {
+      await sleep(1500);
+      ({ body, cached: hit } = await fetchPage(from));
+    }
     if (page === 0) { epoch = body.epoch; source = body.source; generatedAt = body.generated_at; }
     cached = cached && hit;
     positions.push(...body.positions);

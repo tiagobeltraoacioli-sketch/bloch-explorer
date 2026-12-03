@@ -203,10 +203,14 @@ export function ValidatorsPage() {
         </div>
         <div className="g4-stat">
           <span className="g4-k">Delegated</span>
-          <span className="g4-v">{bk ? fmtBloch(bk.activeSat, 0) : book === "failed" ? "—" : "…"}</span>
+          <span className={bk && bk.unread.length > 0 ? "g4-v bad-fg" : "g4-v"}>
+            {bk ? `${bk.unread.length > 0 ? "≥ " : ""}${fmtBloch(bk.activeSat, 0)}` : book === "failed" ? "—" : "…"}
+          </span>
           <span className="g4-dim">
             {bk
-              ? `${fmtInt(bk.live)} position${bk.live === 1 ? "" : "s"} on ${fmtInt(withDelegation.length)} validator${withDelegation.length === 1 ? "" : "s"}`
+              ? bk.unread.length > 0
+                ? `incomplete: ${fmtInt(bk.unread.length)} position${bk.unread.length === 1 ? "" : "s"} not read this round`
+                : `active, ${fmtInt(bk.live)} position${bk.live === 1 ? "" : "s"} on ${fmtInt(withDelegation.length)} validator${withDelegation.length === 1 ? "" : "s"}`
               : book === "failed"
                 ? "the delegation book was not read this round"
                 : "reading the delegation book"}
@@ -532,6 +536,14 @@ export function ValidatorsPage() {
             validator's own stake only.
           </p>
         )}
+        {bk && bk.unread.length > 0 && (
+          <div className="errbox">
+            {fmtInt(bk.unread.length)} delegation position{bk.unread.length === 1 ? "" : "s"} (
+            {bk.unread.slice(0, 8).map((n) => `#${n}`).join(", ")}{bk.unread.length > 8 ? ", …" : ""}) could
+            not be read this round, so every delegated figure below is a lower bound, not the total.
+            Reload in a minute for a complete read.
+          </div>
+        )}
         {bk && withDelegation.length === 0 && (
           <p className="lookup-hint">No validator carries a live delegation at epoch {fmtInt(bk.epoch)}.</p>
         )}
@@ -587,9 +599,12 @@ export function ValidatorsPage() {
         {bk && (
           <p className="lookup-hint">
             Read from <code>getfundeddelegation</code>, positions 0 to {fmtInt(Math.max(0, bk.readTo - 1))},
-            at epoch {fmtInt(bk.epoch)}: {fmtInt(bk.live)} live position{bk.live === 1 ? "" : "s"}
-            {bk.positions.length > bk.live ? `, ${fmtInt(bk.positions.length - bk.live)} already withdrawn` : ""}.
-            {bk.unread.length > 0 && ` ${fmtInt(bk.unread.length)} position(s) could not be read this round.`}
+            at epoch {fmtInt(bk.epoch)}: {fmtInt(bk.live)} live position{bk.live === 1 ? "" : "s"} holding{" "}
+            {fmtBloch(bk.activeSat + bk.activatingSat + bk.leavingSat, 0)} BLCH
+            {bk.positions.length > bk.live
+              ? `, and ${fmtInt(bk.positions.length - bk.live)} already withdrawn (${fmtBloch(bk.withdrawnSat, 0)} BLCH returned to their delegators)`
+              : ""}
+            .
           </p>
         )}
       </section>
