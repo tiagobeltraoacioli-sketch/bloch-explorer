@@ -27,6 +27,7 @@ const OutpointPage = lazy(() => import("./pages/Outpoint").then((m) => ({ defaul
 const ValidatorsPage = lazy(() => import("./pages/Validators").then((m) => ({ default: m.ValidatorsPage })));
 const ValidatorDetailPage = lazy(() => import("./pages/ValidatorDetail").then((m) => ({ default: m.ValidatorDetailPage })));
 const ValidatorQueuesPage = lazy(() => import("./pages/ValidatorQueues").then((m) => ({ default: m.ValidatorQueuesPage })));
+const LockupPage = lazy(() => import("./pages/Lockup").then((m) => ({ default: m.LockupPage })));
 const SnapshotPage = lazy(() => import("./pages/Snapshot").then((m) => ({ default: m.SnapshotPage })));
 const SupplyPage = lazy(() => import("./pages/Supply").then((m) => ({ default: m.SupplyPage })));
 const FeesPage = lazy(() => import("./pages/Fees").then((m) => ({ default: m.FeesPage })));
@@ -142,6 +143,7 @@ const ROUTES: NavRoute[] = [
   { pattern: "/finality", desktop: false, nav: "Finality", group: "Chain", hint: "the guarantee and its support", render: () => <FinalityPage /> },
   { pattern: "/validators", nav: "Validators", group: "Economy", hint: "the set, its stake, the leak", render: () => <ValidatorsPage /> },
   { pattern: "/supply", nav: "Supply", group: "Economy", hint: "cap, issuance, concentration", render: () => <SupplyPage /> },
+  { pattern: "/lockup", nav: "Locked supply", desktop: false, group: "Economy", hint: "coins that cannot move, and until when", render: () => <LockupPage /> },
   { pattern: "/mempool", nav: "Mempool", group: "Economy", hint: "pending transactions, bytes and admission", render: () => <MempoolPage /> },
   { pattern: "/network", nav: "Network", group: "Network", hint: "RPC nodes, build identities and API", render: () => <NetworkPage /> },
   { pattern: "/observability", desktop: false, nav: "Observability", group: "Network", hint: "Fleet telemetry: nodes, connections and hosts", render: () => <ObservabilityPage /> },
