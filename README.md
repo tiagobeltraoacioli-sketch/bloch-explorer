@@ -86,4 +86,8 @@ read-only public RPC. There is nothing secret in this repository.
 
 ## License
 
-AGPL-3.0-or-later. See `LICENSE`.
+Copyright (C) 2026 Bloch Inc. Bloch Explorer is free software under the GNU Affero General Public License,
+version 3 or (at your option) any later version (AGPL-3.0-or-later). `LICENSE` has the text. `NOTICE` lists what
+is excepted and why: the release bundles under `public/releases/`, which carry their own licence file, and the
+third-party packages a build bundles. Versions published earlier under other terms remain available under those
+terms. No right to use the names, logos or marks of the project is granted.

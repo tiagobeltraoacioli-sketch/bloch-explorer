@@ -1,0 +1,28 @@
+Bloch Explorer
+Copyright (C) 2026 Bloch Inc.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
+General Public License as published by the Free Software Foundation, either version 3 of the License, or (at
+your option) any later version (AGPL-3.0-or-later). This program is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. Its full text is in LICENSE.
+
+A file that carries its own licence identifier line ("SPDX-License-Identifier: ...") is governed by that line.
+A file without one is covered by this notice.
+
+Excepted paths, each with its licence and the reason:
+
+- public/releases/ (the bundles 2026-09-14 and offline-payout-2026-09-15)
+  Licence: the one each bundle carries (its own LICENSE file, the text of the GNU AGPL version 3).
+  Reason: published release bundles of the Bloch node (binary, source archive, records), which come from the
+  node's repository. They are kept byte for byte as published and are pinned by each bundle's SHA256SUMS.txt;
+  nothing in them is changed or relicensed here.
+
+- Third-party packages
+  Licence: each package's own (React: MIT; the Fraunces and JetBrains Mono typefaces: SIL Open Font License
+  1.1; package-lock.json names every package and its licence).
+  Reason: a build of the site bundles them from npm. They are not copied into this repository.
+
+This notice governs this version of the repository and later ones. Versions published earlier under other terms
+remain available under those terms. Terms other than the ones stated here come only from Bloch Inc., in writing.
+No right to use the names, logos or marks of the project is granted.
