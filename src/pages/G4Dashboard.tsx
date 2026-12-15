@@ -315,7 +315,7 @@ export function G4Dashboard() {
           <h2 className="dash-title">Chain checkpoints</h2>
           <p className="dash-sub">
             {G4.validators} genesis validators · {G4.slotSecs} s slots · {head.slots_per_epoch}-slot
-            epochs · ML-DSA ‖ Falcon signatures
+            epochs · ML-DSA-65 ‖ Falcon-1024 signatures · SLH-DSA (WOTS+/XMSS) ‖ Falcon-1024 suite
           </p>
           <CorroborationNote c={corro} />
 

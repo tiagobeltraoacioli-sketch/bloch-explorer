@@ -627,7 +627,11 @@ export function App() {
           </div>
           <div className="foot-body">
             Bloch Explorer by Bloch Inc. is a read-only reference for <strong>Bloch Genesis-4</strong> — a post-quantum
-            proof-of-stake chain, 64 genesis validators, 30-second slots, finality by epoch. It
+            proof-of-stake chain, 64 genesis validators, 30-second slots, finality by epoch. Its
+            signature suites are hybrids that must verify on both halves: ML-DSA-65 ‖ Falcon-1024 by default,
+            or, since epoch 7,360, SLH-DSA-SHAKE-128s ‖ Falcon-1024, whose hash-based half is built from
+            WOTS+ one-time keys in an XMSS hypertree (FIPS 205). Validator keys are forward-secure
+            (a key-evolving Merkle tree of hybrid keys, enforced since epoch 8,620). It
             opened carrying every balance from Genesis-3, the proof-of-work era that ended at height
             39,918; that handover is published in full on the <Link to="/snapshot">snapshot</Link>.
             The Explorer observes the network; it does not control consensus. Integer satoshis are the source of
