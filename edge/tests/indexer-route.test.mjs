@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { onRequest } from '../../functions/indexer/[[path]].js';
+import { onRequest, readHedged, DEADLINE_MS, HEDGE_AFTER_MS } from '../../functions/indexer/[[path]].js';
 const hash = 'ab'.repeat(32);
 function ctx(path, method = 'GET') { return { request: new Request(`https://blochl1.com/indexer/${path}`, { method }), env: {}, waitUntil() {} }; }
 test('indexer route rejects writes, unknown paths and malformed pagination without forwarding', async () => {
@@ -70,5 +70,140 @@ test('historical availability survives unavailable live corroboration without in
     assert.equal(body.ok, true);
     assert.equal(body.lag_slots, null);
     assert.equal(body.live_head_available, false);
+  } finally { globalThis.fetch = old; }
+});
+
+// ── Second attempt on a stalled or failed read ──────────────────────────────
+//
+// The origin is one distant host. Measured 2026-12-18: it answered a receipts
+// read in 7 ms while the same read stalled past the deadline on its way back.
+// These tests pin the remedy and its limits: a second connection after
+// HEDGE_AFTER_MS, the first one left running, one deadline, two attempts at
+// most, and no second attempt when the origin itself has answered.
+const stall = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }));
+const receipts = () => Response.json({ transactions: [], next_cursor: null, as_of_slot: 10, source: 'test' });
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+test('a read that stalls is rescued by a second connection, and the stalled one is aborted', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = globalThis.fetch; const signals = [];
+  globalThis.fetch = (url, init) => { signals.push(init.signal); return signals.length === 1 ? stall(init.signal) : Promise.resolve(receipts()); };
+  try {
+    const pending = onRequest(ctx('transactions?limit=48'));
+    await turn();
+    assert.equal(signals.length, 1);
+    t.mock.timers.tick(HEDGE_AFTER_MS - 1);
+    assert.equal(signals.length, 1, 'no second attempt before its time');
+    t.mock.timers.tick(1);
+    assert.equal(signals.length, 2);
+    const response = await pending;
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).as_of_slot, 10);
+    assert.equal(signals[0].aborted, true);
+  } finally { globalThis.fetch = old; }
+});
+
+test('the first read is not cancelled by the second: if it answers first, it is served', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = globalThis.fetch; const signals = []; let answerFirst;
+  globalThis.fetch = (url, init) => {
+    signals.push(init.signal);
+    return signals.length === 1 ? new Promise(resolve => { answerFirst = resolve; }) : stall(init.signal);
+  };
+  try {
+    const pending = onRequest(ctx('transactions?limit=48'));
+    await turn();
+    t.mock.timers.tick(HEDGE_AFTER_MS);
+    assert.equal(signals.length, 2);
+    assert.equal(signals[0].aborted, false, 'the slow first read keeps running');
+    answerFirst(receipts());
+    const response = await pending;
+    assert.equal(response.status, 200);
+    assert.equal(signals[1].aborted, true);
+  } finally { globalThis.fetch = old; }
+});
+
+test('a transport failure is tried once more at once; two failures are a 503, never a third attempt', async () => {
+  const old = globalThis.fetch; let calls = 0;
+  try {
+    globalThis.fetch = async () => { calls += 1; if (calls === 1) throw new TypeError('connection reset'); return receipts(); };
+    assert.equal((await onRequest(ctx('transactions?limit=48'))).status, 200);
+    assert.equal(calls, 2);
+    calls = 0;
+    globalThis.fetch = async () => { calls += 1; throw new TypeError('connection reset'); };
+    const response = await onRequest(ctx('transactions?limit=48'));
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error, 'Historical index unavailable; retry shortly.');
+    assert.equal(calls, 2);
+  } finally { globalThis.fetch = old; }
+});
+
+test('an answer from the origin is final: a wrong type, a wrong status or bad JSON is not asked twice', async () => {
+  const old = globalThis.fetch; let calls = 0;
+  try {
+    for (const upstream of [
+      () => new Response('<html>not an index</html>'),
+      () => Response.json({ error: 'bad gateway' }, { status: 502 }),
+      () => new Response('{"transactions":[', { headers: { 'content-type': 'application/json' } }),
+    ]) {
+      calls = 0;
+      globalThis.fetch = async () => { calls += 1; return upstream(); };
+      assert.equal((await onRequest(ctx('transactions'))).status, 503);
+      assert.equal(calls, 1);
+    }
+    calls = 0;
+    globalThis.fetch = async () => { calls += 1; return Response.json({ error: 'snapshot reorganized' }, { status: 409 }); };
+    assert.equal((await onRequest(ctx('transactions'))).status, 409);
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = old; }
+});
+
+test('one deadline bounds both attempts, and both are aborted when it passes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = globalThis.fetch; const signals = [];
+  globalThis.fetch = (url, init) => { signals.push(init.signal); return stall(init.signal); };
+  try {
+    const pending = onRequest(ctx('transactions?limit=48'));
+    await turn();
+    t.mock.timers.tick(HEDGE_AFTER_MS);
+    assert.equal(signals.length, 2);
+    t.mock.timers.tick(DEADLINE_MS - HEDGE_AFTER_MS - 1);
+    assert.equal(signals.some(signal => signal.aborted), false, 'nothing is cut before the deadline');
+    t.mock.timers.tick(1);
+    const response = await pending;
+    assert.equal(response.status, 503);
+    assert.equal(signals.every(signal => signal.aborted), true);
+    assert.equal(signals.length, 2);
+  } finally { globalThis.fetch = old; }
+});
+
+test('a second attempt needs its own token: without one the first read runs alone to the deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = globalThis.fetch; const signals = []; let asked = 0;
+  globalThis.fetch = (url, init) => { signals.push(init.signal); return stall(init.signal); };
+  try {
+    const pending = readHedged('http://origin.test/indexer/transactions', () => { asked += 1; return false; });
+    const outcome = pending.then(() => 'answered', error => error.name);
+    await turn();
+    t.mock.timers.tick(HEDGE_AFTER_MS);
+    assert.equal(asked, 1);
+    assert.equal(signals.length, 1);
+    t.mock.timers.tick(DEADLINE_MS);
+    assert.equal(await outcome, 'TimeoutError');
+    assert.equal(asked, 1, 'the token is asked for once, not on every failure');
+    assert.equal(signals[0].aborted, true);
+  } finally { globalThis.fetch = old; }
+});
+
+test('a fast read makes exactly one upstream request and spends no second token', async () => {
+  const old = globalThis.fetch; let calls = 0, asked = 0;
+  globalThis.fetch = async () => { calls += 1; return receipts(); };
+  try {
+    const result = await readHedged('http://origin.test/indexer/transactions', () => { asked += 1; return true; });
+    assert.equal(result.status, 200);
+    assert.equal(result.data.as_of_slot, 10);
+    await turn();
+    assert.equal(calls, 1);
+    assert.equal(asked, 0);
   } finally { globalThis.fetch = old; }
 });

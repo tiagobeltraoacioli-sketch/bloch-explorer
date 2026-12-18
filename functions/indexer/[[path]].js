@@ -8,6 +8,102 @@ const route = new RegExp(`^(?:health|holders|transactions|(?:utxos|history|tx)/$
 const origin = 'http://139.180.166.5.nip.io:8080/indexer/';
 const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 const answer = (status, body) => new Response(JSON.stringify(body), { status, headers });
+
+// The read origin is one host, far from most callers: the largest answer
+// (48 receipts, about 220 KB uncompressed) crosses a path of about 320 ms
+// round trip from the edge location nearest a South American reader. Measured
+// 2026-12-18 from that location, 255 reads: 0.6 to 0.8 s on a reused
+// connection, 2.2 to 2.9 s on a new one, three between 3 and 5 s, and one that
+// stalled past the deadline while the origin had answered in 7 ms. A stall
+// belongs to one connection, so the remedy is a second connection, not a
+// longer wait.
+//
+// DEADLINE_MS bounds the whole request, exactly as before. HEDGE_AFTER_MS is
+// when a second, independent attempt starts if the first has not answered; the
+// first is NOT cancelled, so no read that succeeded before this change can fail
+// because of it. Whichever attempt answers first is served and the other is
+// aborted. A second attempt also starts at once when the first fails in
+// transport. There are never more than two attempts, and each one spends its
+// own token of the shared budget: without a token there is no second attempt.
+export const DEADLINE_MS = 7000;
+export const HEDGE_AFTER_MS = 3000;
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+/** A definitive answer from this route that is not the upstream's own. */
+class Refusal extends Error {
+  constructor(status, body) { super(body.error); this.status = status; this.body = body; }
+}
+
+/** One complete upstream read: status, type and size checked, body parsed. */
+async function readOnce(target, signal) {
+  const upstream = await fetch(target, { signal, redirect: 'manual', headers: { accept: 'application/json' } });
+  if (![200, 400, 404, 409, 503].includes(upstream.status) || !upstream.headers.get('content-type')?.includes('application/json')) {
+    throw new Refusal(503, { error: 'Historical index unavailable.' });
+  }
+  const reader = upstream.body.getReader();
+  let bytes = 0; const chunks = [];
+  while (true) {
+    const { value, done } = await reader.read(); if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_BODY_BYTES) { await reader.cancel(); throw new Refusal(502, { error: 'Indexer response exceeded its size limit.' }); }
+    chunks.push(value);
+  }
+  const text = await new Blob(chunks).text();
+  let data;
+  // A complete answer that is not JSON is the origin's answer, not a stall.
+  try { data = JSON.parse(text); } catch { throw new Refusal(503, { error: 'Historical index unavailable; retry shortly.' }); }
+  return { status: upstream.status, ok: upstream.ok, data };
+}
+
+/**
+ * Read `target` with at most two attempts inside one deadline.
+ *
+ * Resolves with the first complete read. Rejects with a `Refusal` as soon as
+ * an attempt gets a definitive refusal (the origin answered; asking again
+ * would only double its load), or with the last transport error once no
+ * attempt is left, or with a timeout at the deadline.
+ *
+ * @param {string} target
+ * @param {() => boolean} maySpend  takes one token for a second attempt
+ */
+export function readHedged(target, maySpend) {
+  return new Promise((resolve, reject) => {
+    const controllers = [];
+    let running = 0, settled = false, secondUsed = false;
+    let hedge = null, deadline = null;
+    const finish = (settle, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hedge); clearTimeout(deadline);
+      for (const controller of controllers) controller.abort();
+      settle(value);
+    };
+    const launch = () => {
+      const controller = new AbortController();
+      controllers.push(controller); running += 1;
+      readOnce(target, controller.signal).then(
+        result => finish(resolve, result),
+        error => {
+          running -= 1;
+          if (settled) return;
+          if (error instanceof Refusal) return finish(reject, error);
+          if (second()) return;
+          if (running === 0) finish(reject, error);
+        },
+      );
+    };
+    const second = () => {
+      if (settled || secondUsed) return false;
+      secondUsed = true;
+      if (!maySpend()) return false;
+      launch();
+      return true;
+    };
+    hedge = setTimeout(second, HEDGE_AFTER_MS);
+    deadline = setTimeout(() => finish(reject, new DOMException('Historical index deadline exceeded', 'TimeoutError')), DEADLINE_MS);
+    launch();
+  });
+}
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method !== 'GET') return answer(405, { error: 'Read-only endpoint; GET required.' });
@@ -27,22 +123,9 @@ export async function onRequest(context) {
   if (!clientBucket(clientKey(request), Date.now).take(2) || !budget.take()) {
     return answer(429, { error: 'Read budget exceeded; retry shortly.' });
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
   try {
-    const upstream = await fetch(origin + path + url.search, { signal: controller.signal, redirect: 'manual', headers: { accept: 'application/json' } });
-    if (![200, 400, 404, 409, 503].includes(upstream.status) || !upstream.headers.get('content-type')?.includes('application/json')) {
-      return answer(503, { error: 'Historical index unavailable.' });
-    }
-    const reader = upstream.body.getReader();
-    let bytes = 0; const chunks = [];
-    while (true) {
-      const { value, done } = await reader.read(); if (done) break;
-      bytes += value.byteLength;
-      if (bytes > 4 * 1024 * 1024) { await reader.cancel(); return answer(502, { error: 'Indexer response exceeded its size limit.' }); }
-      chunks.push(value);
-    }
-    const data = JSON.parse(await new Blob(chunks).text());
+    const upstream = await readHedged(origin + path + url.search, () => budget.take());
+    const data = upstream.data;
     if (path === 'health' && upstream.ok) {
       const observed = await handleRead({ jsonrpc: '2.0', id: 1, method: 'getchaininfo', params: [] }, { ...buildOpts(env, request, runtimeFor(context)), budgetMs: 4000 });
       const head = observed.body?.result;
@@ -60,6 +143,9 @@ export async function onRequest(context) {
       }
     }
     return answer(upstream.status, data);
-  } catch (error) { console.error('Historical index request failed:', error?.name, error?.message); return answer(503, { error: 'Historical index unavailable; retry shortly.' }); }
-  finally { clearTimeout(timer); }
+  } catch (error) {
+    if (error instanceof Refusal) return answer(error.status, error.body);
+    console.error('Historical index request failed:', error?.name, error?.message);
+    return answer(503, { error: 'Historical index unavailable; retry shortly.' });
+  }
 }

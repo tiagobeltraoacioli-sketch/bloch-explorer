@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { g4HeadWithMeta, type G4Head, type G4Corroboration } from '../lib/g4';
-import { pollWhileVisible } from '../lib/polling';
+import { pollWhileVisible, readTwice } from '../lib/polling';
 import { slotWindow, type SlotCell } from '../lib/slots';
 import { indexedHolders, indexedTransactions } from '../lib/indexer';
 import { graphusHoldersPage, type GraphusHoldersPage } from '../lib/graphus';
@@ -53,10 +53,13 @@ export function IntelligencePage() {
   useEffect(() => {
     let stopped = false;
     const stop = pollWhileVisible(async () => {
-      const [tx, balance] = await Promise.allSettled([indexedTransactions(undefined, 48), indexedHolders(64)]);
+      // One failed read is not an outage: each source is read once more before
+      // the page says it is unavailable (see readTwice).
+      const [sample, page] = await Promise.all([
+        readTwice(async () => parseReceiptSample(await indexedTransactions(undefined, 48)), 1500, () => stopped),
+        readTwice(async () => graphusHoldersPage(await indexedHolders(64)), 1500, () => stopped),
+      ]);
       if (stopped) return;
-      const sample = tx.status === 'fulfilled' ? parseReceiptSample(tx.value) : null;
-      const page = balance.status === 'fulfilled' ? graphusHoldersPage(balance.value) : null;
       setReceipts(prev => sample ? { data: sample, at: Date.now(), error: null } : { ...prev, error: 'Indexed receipts unavailable or invalid.' });
       setHolders(prev => page ? { data: page, at: Date.now(), error: null } : { ...prev, error: 'Indexed balances unavailable or invalid.' });
     }, 60000);
