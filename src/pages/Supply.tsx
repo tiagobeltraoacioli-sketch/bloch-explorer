@@ -369,9 +369,9 @@ export function SupplyPage() {
             }
             isNot={
               <>
-                circulating supply. It is also not time-locked:{" "}
-                {pct(CONCENTRATED_BLOCH, GENESIS_ISSUED_BLOCH)} of it sits at one address, and no
-                part of it is vested by consensus — see below.
+                circulating supply. {pct(CONCENTRATED_BLOCH, GENESIS_ISSUED_BLOCH)} of it sat at one
+                address at genesis. Since epoch 10,440 (7 December 2026) a consensus rule locks part
+                of it until 13 August 2027 — see <Link to="/lockup">Locked supply</Link>.
               </>
             }
           />
@@ -520,9 +520,9 @@ export function SupplyPage() {
             <tbody>
               {(
                 [
-                  ["Founder grant", FOUNDER_BLOCH, "2-year cliff, 8-year linear"],
-                  ["VC / funds", VC_BLOCH, "12-month cliff, 24-month linear"],
-                  ["Team", TEAM_BLOCH, "18-month cliff, 36-month linear"],
+                  ["Founder grant", FOUNDER_BLOCH, "12 months"],
+                  ["VC / funds", VC_BLOCH, "12 months"],
+                  ["Team", TEAM_BLOCH, "24 months"],
                   ["Marketing", MARKETING_BLOCH, "25% at genesis, rest over 24 months"],
                   ["Liquidity", LIQUIDITY_BLOCH, "unlocked at genesis by design"],
                 ] as [string, bigint, string][]
@@ -560,33 +560,39 @@ export function SupplyPage() {
                   <code className="sup-addr">{FOUNDER_H160.slice(0, 12)}…</code>
                 </td>
                 <td>
-                  <span className="pill bad sup-pill-sm">slot 0</span>
+                  <span className="pill ok sup-pill-sm">13 Aug 2027</span>
                 </td>
-                <td className="sup-unlock">none — carried balances were never vested</td>
+                <td className="sup-unlock">
+                  12 months, ends 13 Aug 2027 (epoch 32,850) —{" "}
+                  <Link to="/lockup">Locked supply</Link>
+                </td>
               </tr>
               <tr className="sup-row-total">
                 <td>Controlled by one script hash</td>
                 <td className="num">{fmtInt(CONCENTRATED_BLOCH)}</td>
                 <td className="num">{pct(CONCENTRATED_BLOCH, TOTAL_SUPPLY_BLOCH)}</td>
                 <td colSpan={3}>
-                  {pct(CONCENTRATED_BLOCH, GENESIS_ISSUED_BLOCH)} of everything issued at genesis —
-                  all of it spendable from slot 0
+                  {pct(CONCENTRATED_BLOCH, GENESIS_ISSUED_BLOCH)} of everything issued at genesis.
+                  What of it cannot move today, and until when, is on{" "}
+                  <Link to="/lockup">Locked supply</Link>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <Caveat title="None of these buckets is vested on-chain. Every row above reads “slot 0” for two independent reasons. ">
+        <Caveat title="The five buckets are not locked by their own schedule. They read “slot 0” for two independent reasons. ">
           The mainnet manifest sets <code>unlock_epoch: 0</code> on all five allocations — the field
           that would make vesting consensus is present, and set to “liquid now.” And it would not
-          bind if it were set to anything else: <code>unlock_epoch</code> appears{" "}
-          <strong>nowhere in the consensus crate</strong>, so no node checks it. An external
-          integrator audit found the second half of this on 2026-08-31 and it is recorded in the
-          repository. The cliffs and linear vests in the tokenomics constants are real intentions
-          and real documents; they are not enforced by the chain. Treat them as a promise held by
-          whoever holds the key, which is the same key for all {fmtInt(ALLOCATIONS_TOTAL_BLOCH)}{" "}
-          BLCH.
+          bind if it were set to anything else: <strong>no node reads an allocation's</strong>{" "}
+          <code>unlock_epoch</code>. An external integrator audit found the second half of this on
+          2026-08-31 and it is recorded in the repository. The schedules in the last column are
+          real commitments; the chain does not enforce them bucket by bucket. What the chain does
+          enforce, since epoch 10,440 (7 December 2026), is the epoch lockup: the outputs carried
+          from Genesis-3 and two listed addresses, the founder's and the team's, cannot be spent
+          before a fixed epoch. A further 8,030,000,000 BLCH of the treasury is held by a signed
+          undertaking, not by consensus. Amounts, addresses and dates are on{" "}
+          <Link to="/lockup">Locked supply</Link>.
         </Caveat>
 
         <div className="sup-bar" role="img"
@@ -738,21 +744,25 @@ export function SupplyPage() {
           drifted — not that it measures what its name says. It appears in none of the rows above
           and should not be quoted.
         </Caveat>
-        <Caveat title="There is no on-chain lockup on any of it. ">
+        <Caveat title="The buckets carry no on-chain lock of their own. ">
           Not on what was sold, and not on what is retained.{" "}
           <code>unlock_epoch</code> is <strong>{NO_ONCHAIN_LOCKUP.unlockEpoch}</strong> on all five
-          buckets, <strong>no node reads the field</strong>, and all five were spent between epochs{" "}
+          buckets, <strong>no node reads that field</strong>, and all five were spent between epochs{" "}
           {NO_ONCHAIN_LOCKUP.bucketsSpentFrom} and {NO_ONCHAIN_LOCKUP.bucketsSpentTo}. That is not
-          our assertion: <code>{NO_ONCHAIN_LOCKUP.tests[0]}</code> greps{" "}
+          our assertion: <code>{NO_ONCHAIN_LOCKUP.tests[0]}</code> reads the source of{" "}
           <code>{NO_ONCHAIN_LOCKUP.crateChecked}</code> — the crate that authorises spending — and
-          asserts <strong>zero occurrences</strong> of the field, so it goes red the moment anyone
-          adds a read; <code>{NO_ONCHAIN_LOCKUP.tests[1]}</code> asserts every shipped bucket
-          carries <code>unlock_epoch: 0</code>. Both were verified by violation — made to fail
-          before being trusted to pass — and both are on <code>main</code> at commit{" "}
+          fails if the field is read <strong>anywhere outside the epoch-lockup module</strong>, so
+          it goes red the moment anyone adds a second rule;{" "}
+          <code>{NO_ONCHAIN_LOCKUP.tests[1]}</code> asserts every shipped bucket carries{" "}
+          <code>unlock_epoch: 0</code>. Both were verified by violation — made to fail before being
+          trusted to pass — and both are on <code>main</code> at commit{" "}
           <code>{NO_ONCHAIN_LOCKUP.evidenceCommit}</code>.
-          The vesting schedule in the tokenomics is a statement of intent, not a constraint the
-          chain enforces. A reader comparing this page against that schedule should learn the
-          difference here rather than discover it later.
+          The lock the chain does enforce since epoch 10,440 is a separate rule over other coins —
+          the outputs carried from Genesis-3, the founder address and the team address — and is
+          set out on <Link to="/lockup">Locked supply</Link>. The schedule of the buckets
+          themselves is a statement of intent, not a constraint the chain enforces. A reader
+          comparing this page against that schedule should learn the difference here rather than
+          discover it later.
         </Caveat>
       </section>
 
@@ -966,8 +976,8 @@ export function SupplyPage() {
             <span className="g4-dim">
               of TOTAL supply — the way Solana and Ethereum quote it. The crate justifies that
               denominator by saying the circulating figure would be distorted by vesting; on this
-              chain nothing is vested on-chain, so the honest reason to quote against total supply
-              is simply that circulating supply is not measured at all.
+              chain the only on-chain lock is the epoch lockup, and the honest reason to quote
+              against total supply is simply that circulating supply is not measured at all.
             </span>
           </div>
           <div className="g4-stat">
